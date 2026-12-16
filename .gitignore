@@ -12,3 +12,7 @@ __pycache__/
 /external/NuFast-Earth/obj/
 /external/NuFast-Earth/main
 /external/NuFast-Earth/data/
+
+/evaluation/
+.ipynb_checkpoints/
+*.jsonl

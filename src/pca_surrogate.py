@@ -1,13 +1,14 @@
 """Coefficient network and map reconstruction for the two-flavor PCA surrogates."""
+import math
+
 import torch
 from torch import nn
 
 
 def vacuum(angles, fixed_theta13):
-    value = torch.deg2rad(angles).cos().square().prod(dim=1, keepdim=True)
     if fixed_theta13 is not None:
-        value *= torch.deg2rad(angles.new_tensor(fixed_theta13)).cos().square()
-    return value
+        return math.cos(math.radians(fixed_theta13))**2 * torch.deg2rad(angles).cos().square()
+    return torch.deg2rad(angles).cos().square().prod(dim=1, keepdim=True)
 
 
 def network(width, rank, n_angles):

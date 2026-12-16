@@ -8,11 +8,15 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 
 import numpy as np
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from src.dataset_pca import DEFAULT, GRIDS, digest, image_axes, read_table, validation_axes, training_axes
+
 NUFAST = ROOT / "external/NuFast-Earth"
 DENSITY_PROFILE = ROOT / "external/PEANUTS/Data/Earth_Density.csv"
 
@@ -49,31 +53,53 @@ def direct_maps(library, theta, omega, eta, theta13_deg, radial_step_km, depth_k
     return cube
 
 
-def nodes(low, high, parent_size, count):
-    """Select the same nearest parent nodes as the published lookup grids."""
-    indices = np.rint(np.linspace(0, parent_size - 1, count)).astype(int)
-    return np.linspace(low, high, parent_size)[indices]
-
-
 def main():
-    parser = argparse.ArgumentParser(description="Generate a two-flavor PCA training table.")
-    parser.add_argument("model", choices=("pca1", "pca2"))
+    parser = argparse.ArgumentParser(description="Generate missing PCA tables or shared references.")
+    parser.add_argument("model", choices=GRIDS)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--grid")
+    parser.add_argument("--parent", type=Path, help="Extract a smaller training grid from a dense archive.")
+    parser.add_argument("--role", choices=("train", "validation"), default="train")
     args = parser.parse_args()
     one = args.model == "pca1"
-    name = "I1_theta100.npz" if one else "I1_theta20x5.npz"
+    if args.role == "train":
+        grid = args.grid or DEFAULT[args.model]
+        if grid not in GRIDS[args.model]:
+            parser.error(f"Choose a grid from {GRIDS[args.model]}")
+        axes = training_axes(grid)
+        name = f"I1_theta{grid}.npz"
+    else:
+        if args.grid:
+            parser.error("References are common to all grids. Omit --grid.")
+        axes = validation_axes(1 if one else 2)
+        name = f"{args.model}/{args.role}.npz"
     args.out = args.out or ROOT / "data" / name
     if args.out.suffix != ".npz" or args.out.exists():
         parser.error("Choose an unused .npz file with --out")
-    theta12 = nodes(30., 40., 1000, 100) if one else nodes(30., 40., 100, 20)
-    theta13 = np.array([8.62]) if one else nodes(7.5, 9.5, 20, 5)
-    omega = np.linspace(6e-5 / (2e6 * 20), 9e-5 / (2e6 * 5), 192)
-    eta = np.linspace(0., 95., 192)
-    axes = {"theta12_deg": theta12}
-    if not one:
-        axes["theta13_deg"] = theta13
-    axes.update(omega12_eV=omega, eta_deg=eta)
-    data = np.empty((len(theta12), len(theta13), len(omega), len(eta)), dtype=np.float32)
+    if args.parent:
+        if args.role != "train" or grid == GRIDS[args.model][-1]:
+            parser.error("--parent requires a smaller training grid")
+        parent, maps, meta = read_table(args.parent, 1 if one else 2, GRIDS[args.model][-1])
+        selection = []
+        for key, nodes in axes.items():
+            idx = np.rint(np.linspace(0, len(parent[key]) - 1, len(nodes))).astype(int)
+            selection.append(idx)
+            axes[key] = parent[key].numpy()[idx]
+            meta["parent_" + key.removesuffix("_deg") + "_indices"] = idx.tolist()
+        axes.update({k: parent[k].numpy() for k in ("omega12_eV", "eta_deg")})
+        meta.update(parent_sha256=digest(args.parent), axis_spacing="nearest parent nodes")
+        values = maps.numpy()[np.ix_(*selection)].reshape(*map(len, axes.values()))
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        with args.out.open("xb") as handle:
+            np.savez(handle, **axes, I1=values, metadata_json=json.dumps(meta))
+        print(f"Extracted {values.shape} from {args.parent}")
+        return
+    theta12 = axes["theta12_deg"]
+    theta13 = axes.get("theta13_deg", [8.62])
+    axes.update(image_axes())
+    omega, eta = axes["omega12_eV"], axes["eta_deg"]
+    dtype = np.float32 if args.role == "train" else np.float64
+    data = np.empty((len(theta12), len(theta13), len(omega), len(eta)), dtype=dtype)
     radial_step, depth = 5., 1.
     with tempfile.TemporaryDirectory() as directory:
         solver = build_solver(directory)
@@ -82,8 +108,8 @@ def main():
     if one:
         data = data[:, 0]
     meta = {
-        "schema_version": 1, "axis_order": list(axes),
-        "target": "I1 (raw probability)", "earth_solver": "two-state coherent propagation",
+        "schema_version": 1, "axis_order": list(axes), "regenerated": True,
+        "target": "I1 (raw probability)", "earth_solver": "two-state coherent propagation with piecewise path-mean density",
         "omega12_definition": "positive Delta m21^2/(2 E_nu), in eV",
         "detector_depth_km": depth, "max_radial_step_km": radial_step,
         "density_profile": DENSITY_PROFILE.name,
@@ -97,7 +123,10 @@ def main():
         temp = Path(handle.name)
     try:
         with temp.open("wb") as handle:
-            np.savez(handle, I1=data, **axes, metadata_json=json.dumps(meta))
+            if args.role == "train":
+                np.savez(handle, I1=data, **axes, metadata_json=json.dumps(meta))
+            else:
+                np.savez(handle, role=args.role, I1=data, **axes, physics_json=json.dumps(meta))
         temp.chmod(0o644)
         temp.replace(args.out)
     finally:

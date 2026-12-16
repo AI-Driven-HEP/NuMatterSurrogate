@@ -6,21 +6,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from src.physics import SurvivalProbablity
+from src.dataset_resnet import paper_grid
 
 # ============================================================
 # Parameter ranges
 # ============================================================
-
-#based on lates results from http://www.nu-fit.org/
-
-TH12_MIN = 30.0       # degrees
-TH12_MAX = 40.0       # degrees
-N_TH     = 21
-
-DM21_MIN = 6.0e-5     # eV^2
-DM21_MAX = 9.0e-5     # eV^2
-N_DM     = 21
 
 ETA_MIN = 0.0         # degrees
 ETA_MAX = 95.0       # degrees
@@ -35,17 +25,7 @@ N_E   = 192
 # ============================================================
 
 def generate_samples():
-    """Compute PEANUTS maps on the full parameter grid."""
-
-    theta12 = np.linspace(
-        TH12_MIN,
-        TH12_MAX,
-        N_TH)
-
-    dm21 = np.linspace(
-        DM21_MIN,
-        DM21_MAX,
-        N_DM)
+    """Compute PEANUTS maps on the training grid."""
 
     eta = np.linspace(
         ETA_MIN,
@@ -57,22 +37,16 @@ def generate_samples():
         np.log10(E_MAX),
         N_E)
 
-    n_parameter_samples = int(N_TH * N_DM)
+    param = paper_grid()
+    from src.physics import SurvivalProbablity
 
     model = SurvivalProbablity()
-    U_Evol = np.zeros((n_parameter_samples, N_ETA, N_E, 3))
-    Mass_W = np.zeros((n_parameter_samples, N_E, 3))
-    param  = np.zeros((n_parameter_samples, 2))
-    k = 0
-    for i in range(N_TH):
-        model.th12 = np.radians(theta12[i])
-        for j in range (N_DM):
-            model.DeltamSq21 = dm21[j]
-            U_Evol[k], Mass_W[k], _  = model._MSW(np.radians(eta), energy)
-            param[k,0] = theta12[i]
-            param[k,1] = dm21[j]
-            k = k + 1
-
+    U_Evol = np.zeros((len(param), N_ETA, N_E, 3))
+    Mass_W = np.zeros((len(param), N_E, 3))
+    for k, (theta, dm) in enumerate(param):
+        model.th12 = np.radians(theta)
+        model.DeltamSq21 = dm
+        U_Evol[k], Mass_W[k], _ = model._MSW(np.radians(eta), energy)
 
     return {
         "param": param,
@@ -113,8 +87,11 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Generate the ResNet PEANUTS archive.")
-    parser.add_argument("--out", type=Path, default=ROOT / "data/parameter_samples.npz")
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    args.out = args.out or ROOT / "data" / "parameter_samples.npz"
+    if args.out.suffix != ".npz":
+        parser.error("--out must end in .npz")
     if args.out.exists():
         parser.error(f"{args.out} already exists. Choose a different --out.")
     save_samples(generate_samples(), args.out)

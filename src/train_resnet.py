@@ -59,6 +59,8 @@ def train(sample_file, output_dir, epochs, batch_size, seed, device, sum_weight)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     checkpoint_path = output_dir / "best_model.pt"
+    if checkpoint_path.exists() or (output_dir / "epoch_569.pt").exists():
+        raise FileExistsError(f"Choose a new training directory instead of {output_dir}")
     print(f"Training on {device} | train={len(train_indices)} | val={len(val_indices)} "
           f"| sum weight={sum_weight:g}", flush=True)
 
@@ -74,8 +76,7 @@ def train(sample_file, output_dir, epochs, batch_size, seed, device, sum_weight)
               f"| val_sum_rmse={val_sum_mse**0.5:.5e} "
               f"| lr={optimizer.param_groups[0]['lr']:.3e}", flush=True)
 
-        if val_loss < best_val_loss:
-            best_val_loss = val_loss
+        if val_loss < best_val_loss or epoch == 569:
             checkpoint = {
                 "epoch": epoch,
                 "model_state_dict": model.state_dict(),
@@ -84,6 +85,14 @@ def train(sample_file, output_dir, epochs, batch_size, seed, device, sum_weight)
                 "sum_weight": sum_weight,
                 "val_loss": val_loss,
             }
+            # Preserve the manuscript epoch independently of later validation improvements.
+            if epoch == 569:
+                snapshot = output_dir / "epoch_569.pt"
+                with snapshot.open("xb") as stream:
+                    torch.save(checkpoint, stream)
+            if val_loss >= best_val_loss:
+                continue
+            best_val_loss = val_loss
             temporary_path = checkpoint_path.with_suffix(".tmp")
             torch.save(checkpoint, temporary_path)
             os.replace(temporary_path, checkpoint_path)

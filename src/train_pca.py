@@ -1,8 +1,10 @@
 """Train the one- and two-angle PCA surrogates."""
+import json
+
 import torch
 
-from src.dataset_pca import read_table, split
-from src.pca_surrogate import network, predict, scaled_theta, vacuum
+from src.dataset_pca import digest, read_validation, read_table
+from src.pca_surrogate import network, scaled_theta, vacuum
 
 
 def fit_pca(residual, rank):
@@ -19,51 +21,87 @@ def fit_pca(residual, rank):
     return mean, basis, coeff, singular
 
 
-def train(table, output_dir, n_angles, epochs, seed):
-    """Fit the basis and coefficient MLP, holding out every fifth interior theta12."""
+def schedule(grid):
+    """Epoch limit and early stopping patience in the archived paper runs."""
+    if grid == "1000":
+        return 35000, 35000
+    return (35000 if "x" in grid else 25000), 100
+
+
+def train(table, validation, output_dir, grid, epochs, seed):
+    if (output_dir / "best.pt").exists():
+        raise FileExistsError(f"Choose a new training directory instead of {output_dir}")
     torch.manual_seed(seed)
-    axes, maps, meta = read_table(table, n_angles)
+    n = 2 if "x" in grid else 1
+    rank = 10 if n == 2 else 7
+    _, patience = schedule(grid)
+    axes, maps, meta = read_table(table, n, grid)
+    table_hash = digest(table)
+    parent = meta.get("parent_sha256", table_hash if grid == "100x20" else None)
+    if meta.get("regenerated"):
+        # A rebuilt table has a different file hash even on the same physical grid.
+        parent = None
+    val_x, target = read_validation(validation, axes, parent)
     theta12 = axes["theta12_deg"]
-    train_idx, val_idx = split(len(theta12))
-    if n_angles == 1:
-        angles = theta12[:, None]
-        fixed = float(meta["theta13_deg"])
-    else:
-        angles = torch.cartesian_prod(theta12, axes["theta13_deg"]).reshape(len(theta12), -1, 2)
-        fixed = None
-    x = angles[train_idx].reshape(-1, n_angles)
-    val_x = angles[val_idx].reshape(-1, n_angles)
-    target = maps[val_idx].reshape(len(val_x), -1).double()
-    residual = maps[train_idx].reshape(len(x), -1).double() - vacuum(x, fixed)
-    rank = 7 if n_angles == 1 else 10
+    fixed = meta["theta13_deg"] if n == 1 else None
+    x = theta12[:, None] if n == 1 else torch.cartesian_prod(theta12, axes["theta13_deg"])
+    bounds = x[[0, -1]]
+    residual = maps.reshape(len(x), -1).double()
+    del maps
+    residual -= vacuum(x, fixed)
     mean, basis, coeff, _ = fit_pca(residual, rank)
+    del residual
+    center = coeff.mean(0)
     scale = coeff.std(dim=0, correction=0)
-    center = coeff.mean(dim=0)
+    if not (torch.isfinite(scale) & (scale > 0)).all():
+        raise ValueError("Invalid training coefficient scales")
     weights = scale.square() / scale.square().sum()
     z = (coeff - center) / scale
-    bounds = x[[0, -1]]
-    model = network(32, rank, n_angles)
+    train_input = scaled_theta(x, bounds)
+    val_input = scaled_theta(val_x, bounds)
+    val_offset = vacuum(val_x, fixed)
+    model = network(32, rank, n)
     optimizer = torch.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=0)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, factor=.5, patience=40)
-    checkpoint = dict(width=32, basis=basis, mean=mean, bounds=bounds, axes=axes,
-                      coeff_scale=scale, coeff_mean=center, theta13_deg=fixed)
+    checkpoint = dict(width=32, rank=rank, basis=basis, mean=mean, bounds=bounds, axes=axes,
+                      coeff_scale=scale, coeff_mean=center, grid=grid, loss="weighted",
+                      training_map_count=len(x), validation_count=len(val_x),
+                      table_sha256=table_hash, validation_sha256=digest(validation),
+                      seed=seed, early_stop_patience=patience, epochs=epochs)
+    if n == 1:
+        checkpoint.update(theta13_deg=fixed, train_indices=torch.arange(len(x)),
+                          validation_indices=torch.empty(0, dtype=torch.long))
+    else:
+        checkpoint.update(train12=torch.arange(len(theta12)), train13=torch.arange(len(axes["theta13_deg"])),
+                          reference_parent_sha256=parent)
     output_dir.mkdir(parents=True, exist_ok=True)
-    best = float("inf")
-    for epoch in range(1, epochs + 1):
-        optimizer.zero_grad(set_to_none=True)
-        error = model(scaled_theta(x, bounds)) - z
-        loss = (weights * error.square()).sum(dim=1).mean()
-        loss.backward()
-        optimizer.step()
-        estimate = predict(checkpoint, model, val_x).flatten(1)
-        rmse = (estimate - target).square().mean().sqrt().item()
-        scheduler.step(rmse)
-        if rmse < best:
-            best = rmse
-            tmp = output_dir / "best.pt.tmp"
-            torch.save(dict(checkpoint, model=model.state_dict(), epoch=epoch, val_rmse=rmse), tmp)
-            tmp.replace(output_dir / "best.pt")
-        if epoch == 1 or epoch % 25 == 0 or epoch == epochs:
-            print(f"Epoch {epoch} | validation RMSE {rmse:.3e} | best {best:.3e}")
-    if not best < float("inf"):
-        raise RuntimeError("Training finished without a finite validation RMSE")
+    best, best_epoch = float("inf"), 0
+    print(f"{len(x)} training maps, {len(val_x)} off-grid validation maps, rank {rank}")
+    with (output_dir / "training.jsonl").open("x", buffering=1) as log:
+        config = {k: v for k, v in checkpoint.items() if isinstance(v, (str, int, float))}
+        print(json.dumps(dict(config, event="run_start", cpu_threads=torch.get_num_threads())), file=log)
+        for epoch in range(1, epochs + 1):
+            optimizer.zero_grad(set_to_none=True)
+            loss = (weights * (model(train_input) - z).square()).sum(dim=1).mean()
+            loss.backward()
+            optimizer.step()
+            with torch.no_grad():
+                estimate = model(val_input) * scale + center
+                error = val_offset + mean + estimate @ basis - target
+                rmse = error.square().mean().sqrt().item()
+            if not 0 <= rmse < float("inf"):
+                raise RuntimeError("Nonfinite validation RMSE")
+            if rmse < best:
+                best, best_epoch = rmse, epoch
+                scores = {"rmse_I1": rmse, "max_abs_I1": error.abs().max().item()}
+                tmp = output_dir / "best.pt.tmp"
+                torch.save(dict(checkpoint, model=model.state_dict(), epoch=epoch, validation=scores), tmp)
+                tmp.replace(output_dir / "best.pt")
+            print(json.dumps(dict(epoch=epoch, weighted_coefficient_mse=loss.item(),
+                                  validation_rmse_I1=rmse, lr=optimizer.param_groups[0]["lr"])), file=log)
+            scheduler.step(rmse)
+            if epoch == 1 or epoch % 25 == 0 or epoch == epochs:
+                print(f"Epoch {epoch} | validation RMSE {rmse:.3e} | best {best:.3e}")
+            if epoch - best_epoch >= patience:
+                break
+    print(f"Best epoch {best_epoch}, validation RMSE {best:.7e}")
