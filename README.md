@@ -89,6 +89,14 @@ A detailed description of NuFast-Earth is provided in Peter B. Denton and Stephe
 
 ---
 
+## Jupyter Notebooks
+
+The six [Jupyter notebooks](notebooks/) provide examples of data visualization, surrogate inference, and comparison with numerical simulations.
+
+Before running the notebooks, download the required datasets and pretrained checkpoints and place the `data/` and `checkpoints/` folders at the repository root.
+
+The notebooks use precomputed numerical simulations and do not require a separate installation of PEANUTS or NuFast-Earth.
+
 ## Citation
 
 If you use this repository in your research, please cite the associated publication:
