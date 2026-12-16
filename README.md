@@ -5,7 +5,7 @@
   <img src="images/image3_1_1.png" width="1000">
 </p>
 
-The parameter-conditioned ResNet predicts three probability maps from θ₁₂ and Δm²₂₁. It learns corrections to the vacuum probabilities with a probability-sum penalty. The two-flavor PCA surrogates reconstruct the I₁ map from θ₁₂ alone (θ₁₃ fixed at 8.62°) or from both mixing angles.
+NuMatterSurrogate provides machine learning-based surrogate models for the fast calculation of Earth matter effects on solar neutrinos. Given the relevant neutrino oscillation parameters, the models predict energy- and trajectory-dependent transition probabilities, providing a computationally efficient alternative to direct numerical simulations.
 
 
 ---
