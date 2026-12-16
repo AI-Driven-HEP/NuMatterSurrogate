@@ -75,7 +75,7 @@ Each example prints the map shape and probability range. The six [Jupyter notebo
 
 # Training Mode
 
-Omit `--predict` to train from the corresponding archive. The PCA examples use regenerated lookup tables and hold out every fifth θ₁₂ node starting at index 2 for validation. To regenerate the PCA tables, run `python src/generate_samples_pca.py pca1` or `python src/generate_samples_pca.py pca2` with a C++17 compiler. Use `--out PATH.npz` to choose a new output file. The simulation instructions below apply to the ResNet.
+Omit `--predict` to train from the corresponding archive. The PCA examples use regenerated lookup tables and hold out every fifth mixing angle node starting at index 2 for validation. To regenerate the PCA tables, run `python src/generate_samples_pca.py pca1` or `python src/generate_samples_pca.py pca2` with a C++17 compiler. Use `--out PATH.npz` to choose a new output file. The simulation instructions below apply to the ResNet.
 
 There are two possible ways to obtain these simulations.
 
@@ -168,25 +168,69 @@ The ResNet reads the raw archive directly and stores normalization statistics in
 
 ## Training the ResNet
 
-The training script is:
+To train the conditioned ResNet using the default parameters, run
 
 ```bash
-python run.py
+python run.py resnet
 ```
 
-The main training parameters are:
+The main training parameters can be specified explicitly using
 
 ```bash
-python run.py \
+python run.py resnet \
     --sample data/parameter_samples.npz \
-    --data-dir data \
     --epochs 2000 \
     --batch-size 8 \
-    --seed 42
+    --seed 42 \
+    --sum-weight 1.0 \
+    --output-dir runs/resnet
 ```
 
+The parameter `--sum-weight` controls the contribution of the
+probability-conservation penalty to the loss function.
 
-Training writes the best checkpoint to `runs/resnet/best_model.pt`, `runs/pca1/best.pt` or `runs/pca2/best.pt`. Use `--checkpoint PATH` with `--predict` to load a new checkpoint.
+Training automatically uses CUDA when available. To explicitly select
+the computational device, use `--device cpu` or `--device cuda`.
+
+The model with the lowest validation loss is saved to
+`runs/resnet/best_model.pt`.
+
+## Training the PCA Surrogates
+
+To train the one-mixing angle PCA surrogate, run
+
+```bash
+python run.py pca1 \
+    --sample data/I1_theta100.npz \
+    --epochs 2000 \
+    --seed 42 \
+    --output-dir runs/pca1
+```
+
+To train the two-mixing angle PCA surrogate, run
+
+```bash
+python run.py pca2 \
+    --sample data/I1_theta20x5.npz \
+    --epochs 2000 \
+    --seed 42 \
+    --output-dir runs/pca2
+```
+
+The best-performing models, selected according to the validation RMSE,
+are saved to `runs/pca1/best.pt` and `runs/pca2/best.pt`, respectively.
+
+## Using a Newly Trained Model
+
+To perform inference using a newly trained checkpoint, run
+
+```bash
+python run.py resnet --predict --checkpoint runs/resnet/best_model.pt
+python run.py pca1 --predict --checkpoint runs/pca1/best.pt
+python run.py pca2 --predict --checkpoint runs/pca2/best.pt
+```
+
+Use `python run.py --help` to display all available command-line options.
 
 
 ## Citation
