@@ -34,7 +34,7 @@ python -m pip install matplotlib jupyterlab  # notebooks only
 * **Pretrained checkpoints** (link pending) — download separately for inference.
 * **Training and validation data** (link pending) — download for training and notebook comparisons.
 
-Place the downloaded folders at the repository root. Git ignores `data/`, `checkpoints/` and `runs/`.
+Place the downloaded folders at the repository root.
 
 
 ```bash
