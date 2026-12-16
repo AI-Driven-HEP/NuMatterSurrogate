@@ -2,3 +2,13 @@
 __pycache__/
 *.pyc
 .vscode/
+
+/data/
+/checkpoints/
+/runs/
+*.pt
+*.pth
+*.npz
+/external/NuFast-Earth/obj/
+/external/NuFast-Earth/main
+/external/NuFast-Earth/data/

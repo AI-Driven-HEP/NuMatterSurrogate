@@ -1,3 +1,4 @@
+import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
@@ -440,3 +441,59 @@ class ConditionalUResNet(nn.Module):
         return image_pred, z_pred, z_target
 
 
+class VacuumResidualSurrogate(ConditionalUResNet):
+    """Predict physical I_i from [theta12 in degrees, dm21 in eV²]."""
+
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("parameter_min", torch.tensor([30.0, 6.0e-5]))
+        self.register_buffer("parameter_max", torch.tensor([40.0, 9.0e-5]))
+        theta13 = torch.deg2rad(torch.tensor(8.62))
+        self.register_buffer("sin2_theta13", theta13.sin().square())
+        self.register_buffer("residual_mean", torch.zeros(3, 192, 192))
+        self.register_buffer("residual_std", torch.ones(3, 192, 192))
+
+    def vacuum(self, x):
+        theta12 = torch.deg2rad(x[:, 0])
+        c13_sq = 1 - self.sin2_theta13
+        return torch.stack(
+            (theta12.cos().square() * c13_sq,
+             theta12.sin().square() * c13_sq,
+             self.sin2_theta13.expand_as(theta12)),
+            dim=1,
+        )[:, :, None, None]
+
+    @torch.no_grad()
+    def fit_residual_stats(self, x, probabilities):
+        corrections = probabilities - self.vacuum(x)
+        std, mean = torch.std_mean(corrections, dim=0, correction=0)
+        self.residual_mean.copy_(mean)
+        self.residual_std.copy_(std.clamp_min(1e-6))
+
+    def encode_parameters(self, x):
+        scaled = 2 * (x - self.parameter_min) / (self.parameter_max - self.parameter_min) - 1
+        return super().encode_parameters(scaled)
+
+    def standardize(self, x, probabilities):
+        return (probabilities - self.vacuum(x) - self.residual_mean) / self.residual_std
+
+    def restore(self, x, standardized):
+        return self.vacuum(x) + self.residual_mean + self.residual_std * standardized
+
+    def training_outputs(self, x, probabilities):
+        target = self.standardize(x, probabilities)
+        prediction, latent, target_latent = super().forward(x, target)
+        return prediction, target, latent, target_latent
+
+    def predict(self, x):
+        return self.restore(x, super().predict(x))
+
+    def forward(self, x):
+        return self.predict(x)
+
+    @classmethod
+    def from_checkpoint(cls, path, device="cpu"):
+        checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+        model = cls()
+        model.load_state_dict(checkpoint["model_state_dict"])
+        return model.to(device).eval()

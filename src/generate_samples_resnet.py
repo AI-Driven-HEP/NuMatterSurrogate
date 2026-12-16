@@ -35,33 +35,18 @@ N_E   = 192
 # ============================================================
 
 def generate_samples():
-    """
-    Generate parameter samples for the matter-effect surrogate.
-
-    Parameters
-    ----------
-    n_parameter_samples : int
-        Number of (theta12, dm21) parameter samples.
-
-    seed : int
-        Random seed.
-
-    Returns
-    -------
-    samples : dict
-        Dictionary containing the sampled parameters.
-    """
+    """Compute PEANUTS maps on the full parameter grid."""
 
     theta12 = np.linspace(
         TH12_MIN,
         TH12_MAX,
         N_TH)
-    
+
     dm21 = np.linspace(
         DM21_MIN,
         DM21_MAX,
         N_DM)
-    
+
     eta = np.linspace(
         ETA_MIN,
         ETA_MAX,
@@ -80,7 +65,7 @@ def generate_samples():
     param  = np.zeros((n_parameter_samples, 2))
     k = 0
     for i in range(N_TH):
-        model.th12 = np.radians(theta12[i]) 
+        model.th12 = np.radians(theta12[i])
         for j in range (N_DM):
             model.DeltamSq21 = dm21[j]
             U_Evol[k], Mass_W[k], _  = model._MSW(np.radians(eta), energy)
@@ -125,9 +110,11 @@ def save_samples(samples, filename):
 
 if __name__ == "__main__":
 
-    samples = generate_samples()
+    import argparse
 
-    save_samples(
-        samples,
-        ROOT / "data" / "parameter_samples.npz"
-    )
+    parser = argparse.ArgumentParser(description="Generate the ResNet PEANUTS archive.")
+    parser.add_argument("--out", type=Path, default=ROOT / "data/parameter_samples.npz")
+    args = parser.parse_args()
+    if args.out.exists():
+        parser.error(f"{args.out} already exists. Choose a different --out.")
+    save_samples(generate_samples(), args.out)

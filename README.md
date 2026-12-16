@@ -5,9 +5,7 @@
   <img src="images/image3_1_1.png" width="1000">
 </p>
 
-A parameter conditioned convolutional neural network with a ResNet based encoder--decoder architecture for simulating the propagation of solar neutrinos through the Earth and the resulting matter effects.
-
-The current implementation focuses on the Earth-matter effect on solar neutrinos and predicts the energy- and trajectory-dependent neutrino transition probabilities from the relevant oscillation parameters.
+The parameter-conditioned ResNet predicts three probability maps from θ₁₂ and Δm²₂₁. It learns corrections to the vacuum probabilities with a probability-sum penalty. The two-flavor PCA surrogates reconstruct the I₁ map from θ₁₂ alone (θ₁₃ fixed at 8.62°) or from both mixing angles.
 
 
 ---
@@ -16,7 +14,7 @@ The current implementation focuses on the Earth-matter effect on solar neutrinos
 
 The NuMatterSurrogate training and inference code requires:
 
-* Python 3
+* Python 3.11+
 * NumPy
 * PyTorch
 * Matplotlib
@@ -35,11 +33,7 @@ git clone https://github.com/AI-Driven-HEP/NuMatterSurrogate.git
 cd NuMatterSurrogate
 ```
 
-If needed, install the PEANUTS dependencies separately when using PEANUTS to generate the simulation data. To initialize it:
-
-```bash
-git submodule update --init --recursive
-```
+PEANUTS and NuFast-Earth are included under `external/`. Install their dependencies only if you generate simulations.
 
 The directory structure is:
 
@@ -47,12 +41,21 @@ The directory structure is:
 NuMatterSurrogate/
 ├── README.md
 ├── run.py
+├── notebooks/
 ├── src/
-│   ├── dataset.py
-│   ├── model.py
-│   └── train.py
+│   ├── dataset_resnet.py
+│   ├── dataset_pca.py
+│   ├── generate_samples_resnet.py
+│   ├── generate_samples_pca.py
+│   ├── earth_lookup.cpp
+│   ├── physics.py
+│   ├── resnet_surrogate.py
+│   ├── pca_surrogate.py
+│   ├── train_resnet.py
+│   └── train_pca.py
 ├── external/
-│   └── PEANUTS/
+│   ├── PEANUTS/
+│   └── NuFast-Earth/
 └── .gitmodules
 ```
 
@@ -60,23 +63,20 @@ NuMatterSurrogate/
 
 # Inference Mode
 
-1. Download the required files from [Google Drive](https://drive.google.com/drive/folders/1BBFnau1E0aTwuvnIssopqG1Jy6ZuHxcX?usp=sharing).
-2. Place the downloaded `best_model.pt` file in the `checkpoints/` directory:
+Download **checkpoints** (link pending) for inference or **data** (link pending) for training. Place the folders at the repository root. Git ignores both folders.
 
-```text
-NuMatterSurrogate/
-├── checkpoints/
-│   └── best_model.pt
-├── data/
-└── ...
-```
+| Example | File in `checkpoints/` | File in `data/` |
+| --- | --- | --- |
+| `python run.py resnet --predict` | `resnet.pt` (epoch 569) | `parameter_samples.npz` |
+| `python run.py pca1 --predict` | `pca1.pt` (rank 7) | `I1_theta100.npz` |
+| `python run.py pca2 --predict` | `pca2.pt` (rank 10) | `I1_theta20x5.npz` |
 
-3. Follow the example notebooks to load the trained model and generate the Earth-matter transition-probability maps for different oscillation parameters.
+Each example prints the map shape and probability range. The six [Jupyter notebooks](notebooks/) cover the simulation data, dataset split, ResNet predictions and comparison with PEANUTS, and both PCA models. Place both downloaded folders at the repository root and run each notebook from the top. The examples use saved simulations and require no solver installation.
 
 
 # Training Mode
 
-Training NuMatterSurrogate requires a set of numerical Earth-matter neutrino simulations.
+Omit `--predict` to train from the corresponding archive. The PCA examples use regenerated lookup tables and hold out every fifth θ₁₂ node starting at index 2 for validation. To regenerate the PCA tables, run `python src/generate_samples_pca.py pca1` or `python src/generate_samples_pca.py pca2` with a C++17 compiler. Use `--out PATH.npz` to choose a new output file. The simulation instructions below apply to the ResNet.
 
 There are two possible ways to obtain these simulations.
 
@@ -84,7 +84,7 @@ There are two possible ways to obtain these simulations.
 
 NuMatterSurrogate can be trained using simulations generated with **PEANUTS**.
 
-PEANUTS is an independent software package for calculating solar-neutrino propagation and Earth-matter effects. It is included in this repository as an external Git submodule.
+PEANUTS is an independent software package for calculating solar-neutrino propagation and Earth-matter effects. It is included in this repository under `external/PEANUTS/`.
 
 The upstream PEANUTS project has its own installation procedure and dependencies. Please follow its documentation for installing and running PEANUTS.
 
@@ -93,7 +93,7 @@ To have the simulation data simply run
 
 ```python
 
-python src/generate_samples.py
+python src/generate_samples_resnet.py
 
 ```
 
@@ -112,7 +112,7 @@ Eur. Phys. J. C 84 (2024) 119, arXiv:2303.15527.
 
 Alternatively, the training data can be generated using **NuFast-Earth**, an independent C++ implementation for fast calculations of solar-neutrino propagation through the Earth and the associated matter effects.
 
-NuFast-Earth is available at:
+The source in `external/NuFast-Earth/` comes from revision `327586d` of
 
 https://github.com/PeterDenton/NuFast-Earth
 
@@ -163,33 +163,11 @@ parameter_samples.npz
 └── U_Evol    # (N, 192, 192, 3)
 ```
 
-### Preparing the dataset
-
-The raw `.npz` simulation file is converted into PyTorch datasets using:
-
-
-```python
-
-python src/dataset.py
-
-```
-
-The resulting directory contains:
-
-```text
-data/
-├── parameter_samples.npz
-├── train.pt
-├── val.pt
-├── train_indices.npy
-├── val_indices.npy
-├── delta_normalization.npz
-└── normalization.txt
-```
+The ResNet reads the raw archive directly and stores normalization statistics in its checkpoint.
 
 ---
 
-## Training the model
+## Training the ResNet
 
 The training script is:
 
@@ -209,13 +187,7 @@ python run.py \
 ```
 
 
-The network output is in the standardized target space used during training. To recover the physical `U_Evol` values, the saved normalization parameters in
-
-```text
-data/delta_normalization.npz
-```
-
-must be applied
+Training writes the best checkpoint to `runs/resnet/best_model.pt`, `runs/pca1/best.pt` or `runs/pca2/best.pt`. Use `--checkpoint PATH` with `--predict` to load a new checkpoint.
 
 
 ## Citation
