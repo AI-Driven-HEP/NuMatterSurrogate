@@ -63,8 +63,7 @@ NuMatterSurrogate/
 
 # Inference Mode
 
-Download **checkpoints** (link pending) for inference or **data** (link pending) for training. Place the folders at the repository root. Git ignores both folders.
-
+Download **checkpoints** (link pending) for inference or **data** (link pending) for training. Place the folders at the repository root.
 | Example | File in `checkpoints/` | File in `data/` |
 | --- | --- | --- |
 | `python run.py resnet --predict` | `resnet.pt` (epoch 569) | `parameter_samples.npz` |
