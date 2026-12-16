@@ -79,8 +79,6 @@ Eur. Phys. J. C **84** (2024) 119, [arXiv:2303.15527](https://arxiv.org/abs/2303
 
 Alternatively, the training data can be generated using **NuFast-Earth**, an independent C++ implementation for fast calculations of solar-neutrino propagation through the Earth and the associated matter effects.
 
-The source in `external/NuFast-Earth/` comes from revision `327586d` of
-
 https://github.com/PeterDenton/NuFast-Earth
 
 Please follow the installation and usage instructions provided in the original repository.
